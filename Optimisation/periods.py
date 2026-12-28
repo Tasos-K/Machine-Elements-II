@@ -7,6 +7,8 @@ import subprocess
 import numpy as np
 from geometry import HERE,T0,simulate,admissible,check,worst,save
 from export_v10 import export_v10
+from export_lift import export_lift
+from lift import START, G, evaluate_lift, planar
 
 # Search the first admissible speed range, then refine periods to 1 ms.
 STEP_MS = 20
@@ -88,6 +90,27 @@ def times(c,x,base,limits):
     print('Case',c,'fast / torque-preserving [s]',t/1000,keep/1000,flush=True)
     return test(t,True),test(keep,True)
 
+def lift_times(x,limits,h0=START):
+    """Scan every ms above the exact lower bound from non-negative normal load.
+    Keep the individual planar minimum and the minimum satisfying both models.
+    """
+    hf=float(x[4])
+    lower=int(np.ceil(1000*np.sqrt((10/np.sqrt(3))*(hf-h0)/G)))
+    cap={k:limits[k] for k in ('power','rpm')}
+    first_planar=first_fast=None
+    for ms in range(lower,MAX_MS+1):
+        t=ms/1000
+        n=int(np.ceil(t*4000))
+        p=planar(*x[:2],h0,hf,t,np.linspace(0,1,n+1))
+        if p['minFz']<0 or any(max(p[k])>v for k,v in cap.items()):continue
+        if first_planar is None:first_planar=p
+        r=evaluate_lift(x,t,n,h0)
+        if not allowed(r,cap): continue
+        if first_fast is None:first_fast=r
+        if allowed(r,limits):
+            return first_planar,first_fast,r
+    raise RuntimeError('No verified 4-foot lift in search interval')
+
 def stage_two(mode='equal',fresh=False,both=False):
     s=read(mode+'.json')
     x=np.array(s['x'])
@@ -103,6 +126,10 @@ def stage_two(mode='equal',fresh=False,both=False):
         a,b=times(c,x,rows[c-1],limits)
         rapid.append(a)
         keep.append(b)
+    plane,quick,steady=lift_times(x,limits)
+    print('Lift (s) planar / both / both with torque cap:',plane['period'],quick['period'],steady['period'])
+    rapid.append(quick)
+    keep.append(steady)
     selected=keep
     T=[r['period'] for r in selected]
     trims=[r['trim'] for r in selected[:2]]
@@ -114,12 +141,23 @@ def stage_two(mode='equal',fresh=False,both=False):
                 nominal=rows,fast=rapid,preserved=keep,rows=final,
                 maxTorque=worst(final),original=read('initial.json')['maxTorque'])
     result['improvementPercent']=100*(1-result['maxTorque']/result['original'])
-    export_v10(x,T,trims)
-    export_v10(x,[r['period'] for r in rapid],[r['trim'] for r in rapid[:2]],fast=True)
+    result['liftPlanarMin']=plane['period']
+    result['liftPlanarOnly']=plane
+    result['liftPreviousMs']=simulate(5,x,round(steady['period']-.001,3))
+    if .10<x[4]:
+        try:
+            a,b,c=lift_times(x,limits,h0=.10)
+            result['liftAlternative']=dict(h0=.10,planar=a,fast=b,kept=c)
+        except (ValueError,RuntimeError):
+            result['liftAlternative']=None
+    export_v10(x,T[:4],trims)
+    export_v10(x,[r['period'] for r in rapid[:4]],[r['trim'] for r in rapid[:2]],fast=True)
+    export_lift(x,START,x[4],T[4])
+    export_lift(x,START,x[4],quick['period'],fast=True)
     save('result.json',result)
     return result
 
 def verify(result,dt=.001):
-    x,T,trims=[vector(result[k]) for k in ('x','T','trims')]
+    x,T,trims=vector(result['x']),vector(result['T'][:4]),vector(result['trims'])
     matlab(f'verify_v10({x},{T},{dt:.12g},{trims});')
     return read('v10_check.json')

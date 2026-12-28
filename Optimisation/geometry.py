@@ -3,7 +3,9 @@ import json
 from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 import numpy as np
-from model import X0,T0,HERE,summary,balance,grid
+from model import X0,T0 as GAIT_T0,HERE,summary,balance,grid
+from lift import NOMINAL,evaluate_lift,original,START
+T0=np.r_[GAIT_T0,NOMINAL]
 from trajectory import KNOTS,CX,CZ
 
 # Adjustable design envelope, not prescribed dimensions.
@@ -24,19 +26,23 @@ def worst(rows,key='torque'):
     return max(max(r[key]) for r in rows)
 
 def simulate(c,x,T,n=None,raw=False):
+    if c==5:
+        return evaluate_lift(x,T,n or int(np.ceil(T*4000)))
     d=None if raw else balance(c,x,T)
     return summary(c,x,T,grid(c,n or int(np.ceil(T*FINE))),trim=d)
 
 def violations(r,coarse=False):
     """Positive normalized violations. Extra margin during low resolution search."""
-    stair=r['case']>=3
+    lift=r['case']==5
+    stair=r['case'] in (3,4)
     return np.maximum(0.,[
         (r['maxcos3']-COS_MAX+(.002 if coarse else 0))/.01,
         (.0025-r['minL2'])/.001, (r['roll']-55)/5, (r['pitch']-130)/5,
         (max(r['forceError'],r['momentError'],r['frictionGap'])-2e-5)/.001,
         (r['fkError']-1e-7)/.0001, (r['penetration']-1e-7)/.001,
         ((FZ_STAIRS if stair else -1e-6)-r['minFz'])/1.,
-        (CLEAR-min(r['knee'],r['structure']))/.005,
+        (CLEAR-r['knee'])/.005,
+        ((-1e-9 if lift else CLEAR)-r['structure'])/.005,
         (SEPARATION-min(r['kneeSeparation'],r['footSeparation']))/.01,
         (EDGE+(.00035 if coarse else 0)-(r['corner'] if stair else 1.))/.002])
 
@@ -57,9 +63,11 @@ def planar_reach(x):
 def in_box(x):
     return (len(x)==8 and all(lo<=v<=hi for v,(lo,hi) in zip(x,[LINK,LINK,LENGTH,WIDTH,*HEIGHT]))
             and x[3]<x[2] and np.degrees(np.arctan2(x[3],x[2]))>=MIN_ANGLE
+            and abs(x[0]-x[1])<START<x[4]<sum(x[:2])
             and planar_reach(x))
 
 def check(x,periods=T0):
+    if len(periods)!=5:raise ValueError("Five durations required")
     if not in_box(x): raise ValueError('Geometry out of bounds')
     rows=[simulate(i+1,x,t) for i,t in enumerate(periods)]
     for r in rows:
@@ -82,7 +90,7 @@ def encode(x):
 def score(x,n):
     if not in_box(x): return (1e9,1e9)
     try:
-        rows=[simulate(c,x,T0[c-1],n) for c in (4,3,1,2)]
+        rows=[simulate(c,x,T0[c-1],n) for c in (5,4,3,1,2)]
         v=sum(violations(r,True).sum() for r in rows)
         # Lexicographic: every feasible solution beats every infeasible one.
         return (float(v),worst(rows)+1e-5*sum(max(r['torque']) for r in rows))
@@ -93,6 +101,7 @@ def improve_planes(x):
     # At fixed dimensions, the two heights are separable. Break minimax
     # ties by minimizing the individual torque peak in each plane.
     x=x.copy()
+    limit=worst([simulate(c,x,T0[c-1],180) for c in (1,2,3,4,5)])
     for c in (1,2):
         j=3+c
         lo,hi=HEIGHT[c-1]
@@ -103,6 +112,9 @@ def improve_planes(x):
             if in_box(z):
                 try:
                     r=simulate(c,z,T,n)
+                    if c==1:
+                        lift=simulate(5,z,T0[-1],n)
+                        if not admissible(lift) or max(lift['torque'])>limit+1e-7:return np.inf
                     if admissible(r):return max(r['torque'])
                 except ValueError: pass
             return np.inf
@@ -121,7 +133,7 @@ def search(equal=True,generations=38,popsize=32,seed=164,workers=WORKERS):
     lo=np.array([.48,-.17,*[LENGTH[0],WIDTH[0]],.54,.50,-.34,-.34])
     hi=np.array([.86, .17,*[LENGTH[1],WIDTH[1]],.93,.89,-.12,-.12])
     if equal:lo[1]=hi[1]=0.
-    seeds=[X0,[.33,.33,.77,.35,.55,.53,.46,.46],
+    seeds=[[.323,.323,.746,.427,.559,.536,.467,.460],X0,[.33,.33,.77,.35,.55,.53,.46,.46],
            [.34,.34,.8,.39,.56,.52,.47,.47],[.31,.34,.78,.36,.55,.51,.45,.45],
            [.29,.35,.765,.345,.54,.50,.44,.44],
            [.32,.32,.76,.35,.53,.51,.44,.44],[.35,.35,.8,.35,.56,.52,.50,.50]]
@@ -173,6 +185,10 @@ def search(equal=True,generations=38,popsize=32,seed=164,workers=WORKERS):
                 x=xx[idx]
     finally:
         if pool:pool.shutdown()
+    # Retain the best previous four-case design if it remains feasible.
+    old=tuple(seeds[0])
+    incumbent=score(np.array(old),180)
+    if incumbent[0]==0:cache[old,180]=incumbent
     order=sorted(((v,k) for (k,n),v in cache.items() if n==180 and v[0]==0))
     for _,k in order[:20]:
         try:
@@ -186,7 +202,7 @@ def search(equal=True,generations=38,popsize=32,seed=164,workers=WORKERS):
 def save(name,data):
     (HERE/name).write_text(json.dumps(data,indent=2,ensure_ascii=False,allow_nan=False),encoding='utf-8')
 def stage_one(generations=38,workers=WORKERS):
-    initial=[simulate(i+1,X0,t,raw=True) for i,t in enumerate(T0)]
+    initial=[simulate(i+1,X0,t,raw=True) for i,t in enumerate(GAIT_T0)]+[original()]
     save('initial.json',dict(x=X0.tolist(),rows=initial,maxTorque=worst(initial)))
     for equal,name in [(True,'equal.json'),(False,'independent.json')]:
         save(name,search(equal,generations,workers=workers))

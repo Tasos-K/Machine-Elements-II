@@ -1,4 +1,4 @@
-function checks = verify_v10(x,periods,dt,trims,outputName)
+function [checks,r] = verify_v10(x,periods,dt,trims,outputName,lift)
 %VERIFY_V10 Recompute all four V10 scenarios independently of Python.
 %   x = [l2 l3 Lb Wb h_flat h_ramp h_one h_four] (m).
 %   periods = [T_flat T_ramp T_one T_four] (s). dt is in seconds.
@@ -8,12 +8,15 @@ function checks = verify_v10(x,periods,dt,trims,outputName)
 %   One period suffices on planes. The entire staircase is simulated.
 %   outputName defaults to v10_check.json beside this function.
 %   The initial 5 ms reference uses a separate output to keep final checks intact.
+%   With lift=[h_start duration], run only the four-foot lift up to x(5).
+%   r contains the last simulated trajectory with full time histories.
 arguments
     x (1,8) double {mustBeFinite,mustBePositive} = [.30 .35 .80 .35 .56 .53 .45 .45]
     periods (1,4) double {mustBeFinite,mustBePositive} = [1 1.25 2.4 2.4]
     dt (1,1) double {mustBeFinite,mustBePositive} = .001
     trims (1,2) double {mustBeFinite} = [-.00128 -.00529]
     outputName (1,1) string = "v10_check.json"
+    lift (1,:) double {mustBeFinite,mustBePositive} = zeros(1,0)
 end
 assert(strlength(outputName)>0 && ~contains(outputName,["/","\",":"]), 'Expected an output filename.');
 assert(dt < min(periods)/4, 'Time step is too large to sample the gait.');
@@ -291,13 +294,28 @@ robot.bez = matlabFunction(Pbez_s, diff(Pbez_s, s_s), diff(Pbez_s, s_s, 2), ...
                 'h_boost',   0.025 );
 params = {p1,p2,p3,p4};
 peak = @(z) reshape(max(abs(z),[],[2 3]),1,3);
-for id = 1:4
+ids = 1:4;
+if ~isempty(lift)
+    assert(numel(lift)==2 && lift(1)<x(5) && dt<lift(2)/4,'Invalid lift parameters.')
+    ids = 5;
+    params{5} = p1;
+    periods(5) = lift(2);
+end
+for id = ids
     prm = params{id};
     prm.dt = dt;
     tic
-    if id<=2
+    if id<=2 || id==5
         prm.T_c = periods(id);
-        prm.h_c = x(4+id);
+        if id==5
+            prm.h_start = lift(1);
+            prm.h_c = x(5);
+            prm.S_len = 0;
+            prm.A_y = 0;
+            prm.dx_trim = 0;
+        else
+            prm.h_c = x(4+id);
+        end
         prm.n_cycles = 1;
         r = run_crawling_case(prm,robot,cfg);
         calf = [];
@@ -324,7 +342,14 @@ for id = 1:4
     if id==1
         checks = repmat(row,1,4);
     end
-    checks(id) = row;
+    if id==5
+        checks = row;
+        checks.h0 = lift(1);
+        checks.hf = x(5);
+        checks.maxFz = max(z,[],'all');
+    else
+        checks(id) = row;
+    end
     fprintf('\nV10 case %d (%.1f s elapsed): %s\n',id,toc(clockStart),jsonencode(row));
 end
 out = fullfile(fileparts(mfilename('fullpath')),outputName);
@@ -555,7 +580,12 @@ function res = run_crawling_case(prm, robot, cfg)
     [R_ramp, ~, ~, ~, ~] = robot.body_kin(0, alpha, 0,  0,0,0,  0,0,0);   % Εξ. (1)
     g_R = R_ramp' * [0; 0; -robot.g];
 
-    t_sim = 0 : prm.dt : (prm.n_cycles * T_c);
+    lifting = isfield(prm,'h_start');
+    if lifting
+        t_sim = linspace(0,T_c,ceil(T_c/prm.dt)+1);
+    else
+        t_sim = 0 : prm.dt : (prm.n_cycles * T_c);
+    end
     N     = length(t_sim);
 
     q_all   = zeros(3, 4, N);   dq_all  = zeros(3, 4, N);   ddq_all = zeros(3, 4, N);
@@ -578,6 +608,14 @@ function res = run_crawling_case(prm, robot, cfg)
         dCb_R  = [v_x;      dyb;  0  ];
         ddCb_R = [0;        ddyb; 0  ];
 
+        if lifting
+            u = tn/T_c;
+            dh = prm.h_c-prm.h_start;
+            h_c = prm.h_start + dh*(10*u^3 - 15*u^4 + 6*u^5);
+            Cb_R(3) = h_c;
+            dCb_R(3) = dh*(30*u^2 - 60*u^3 + 30*u^4)/T_c;
+            ddCb_R(3) = dh*(60*u - 180*u^2 + 120*u^3)/T_c^2;
+        end
         Cb_W   = R_ramp * Cb_R;
         dCb_W  = R_ramp * dCb_R;
         ddCb_W = R_ramp * ddCb_R;
@@ -592,22 +630,29 @@ function res = run_crawling_case(prm, robot, cfg)
         for i = 1:4
             l1_eff = robot.leg_side(i) * robot.l1;
 
-            u = mod(tn / T_c - robot.leg_phase(i) + 1e-12, 1.0);
-            seg = find(u >= t_p(1:end-1) & u < t_p(2:end), 1, 'first');
-            if isempty(seg), seg = n_seg; end
+            if lifting
+                P_R = robot.h(:,i) + [0;l1_eff;0];
+                dP_R = zeros(3,1);
+                ddP_R = zeros(3,1);
+                is_st(i,k) = true;
+            else
+                u = mod(tn / T_c - robot.leg_phase(i) + 1e-12, 1.0);
+                seg = find(u >= t_p(1:end-1) & u < t_p(2:end), 1, 'first');
+                if isempty(seg), seg = n_seg; end
 
-            xp   = s_scale * robot.crawl_fn{seg, 1}(u);
-            dxp  = s_scale * robot.crawl_fn{seg, 2}(u) / T_c;
-            ddxp = s_scale * robot.crawl_fn{seg, 3}(u) / (T_c^2);
-            zp   = z_scale * robot.crawl_fn{seg, 4}(u);
-            dzp  = z_scale * robot.crawl_fn{seg, 5}(u) / T_c;
-            ddzp = z_scale * robot.crawl_fn{seg, 6}(u) / (T_c^2);
+                xp   = s_scale * robot.crawl_fn{seg, 1}(u);
+                dxp  = s_scale * robot.crawl_fn{seg, 2}(u) / T_c;
+                ddxp = s_scale * robot.crawl_fn{seg, 3}(u) / (T_c^2);
+                zp   = z_scale * robot.crawl_fn{seg, 4}(u);
+                dzp  = z_scale * robot.crawl_fn{seg, 5}(u) / T_c;
+                ddzp = z_scale * robot.crawl_fn{seg, 6}(u) / (T_c^2);
 
-            P_R   = [v_x*tn + robot.h(1,i) + x_offset + x_c_ramp + xp;  robot.h(2,i) + l1_eff;  zp];
-            dP_R  = [v_x + dxp; 0; dzp];
-            ddP_R = [ddxp;      0; ddzp];
+                P_R   = [v_x*tn + robot.h(1,i) + x_offset + x_c_ramp + xp;  robot.h(2,i) + l1_eff;  zp];
+                dP_R  = [v_x + dxp; 0; dzp];
+                ddP_R = [ddxp;      0; ddzp];
 
-            is_st(i, k)   = (u >= 0.25);
+                is_st(i, k)   = (u >= 0.25);
+            end
             r_R           = P_R - Cb_R;                                % Εξ. (5), (72)
             r_R_all(:, i) = r_R;
 

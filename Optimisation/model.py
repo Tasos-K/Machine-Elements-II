@@ -9,7 +9,7 @@ from trajectory import CYCLES, sample_phases, trajectory
 HERE = Path(__file__).resolve().parent
 X0 = np.array([.30, .35, .80, .35, .56, .53, .45, .45])
 T0 = np.array([1., 1.25, 2.4, 2.4])
-NAMES = ['flat', 'ramp15', 'step', 'stairs4']
+NAMES = ['flat', 'ramp15', 'step', 'stairs4','lift']
 JOINT = ['roll', 'pitch', 'knee']
 LEG = ['RL','RR','FL','FR']
 LIB = 'orsted_core.dll' if sys.platform == 'win32' else 'orsted_core.so'
@@ -69,6 +69,9 @@ def balance(case,x,T):
 
 def summary(case,x,T,u,mu=.8,trim=None):
     out=evaluate(case,x,T,u,mu,trim)
+    return summarize_samples(case,T,u,out,trim)
+
+def summarize_samples(case,T,u,out,trim=None):
     vals=np.abs(out[:,:36]).reshape(-1,3,4,3)
     peak=vals.max(axis=(0,2))
     loc={}
@@ -82,6 +85,6 @@ def summary(case,x,T,u,mu=.8,trim=None):
         minFz=float(low[0]),frictionGap=float(high[1]),forceError=float(high[2]),
         momentError=float(high[3]),maxcos3=float(high[4]),minL2=float(low[5]),
         minSin=float(low[6]),penetration=max(0.,float(-low[7])),
-        knee=float(low[8]),structure=float(low[9]),corner=float(low[10]) if case>=3 else None,
+        knee=float(low[8]),structure=float(low[9]),corner=float(low[10]) if case in (3,4) else None,
         fkError=float(high[11]),roll=float(high[12]),pitch=float(high[13]),
         kneeSeparation=float(low[14]),footSeparation=float(low[15]))

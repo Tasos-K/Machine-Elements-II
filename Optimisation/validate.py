@@ -6,6 +6,8 @@ from model import CYCLES,HERE,TRIM0,X0,T0,summary
 from geometry import simulate,admissible,save
 from periods import read,allowed,matlab,vector
 from export_v10 import _render
+from export_lift import _render_lift
+from lift import START
 
 METRICS=('torque','power','rpm')
 
@@ -52,15 +54,48 @@ def baseline():
     finally:
         pending.unlink(missing_ok=True)
 
+def check_lift(r):
+    """Compare MATLAB's differentiated loop with the projection formulas."""
+    x=r['x']
+    row=r['rows'][4]
+    T=row['period']
+    args=[x[0],x[1],START,x[4],T]
+    name='lift_check.json'
+    matlab("lift_check("+','.join(format(t,'.17g') for t in args)+");lift_v10([],false);")
+    m=read(name)
+    np.testing.assert_allclose(m['geometry'],args[:4],rtol=0.,atol=1e-12)
+    assert abs(m['period']-T)<1e-12
+    baseline=simulate(5,x,T,m['samples']-1)['planar']
+    delta={}
+    for k in (*METRICS,'minFz','maxFz'):
+        np.testing.assert_allclose(m[k],baseline[k],rtol=1e-8,atol=1e-9)
+        delta[k]=float(np.max(np.abs(np.asarray(m[k])-baseline[k])))
+    v=read('lift_v10_check.json')
+    assert abs(v['h0']-START)<1e-12 and abs(v['period']-T)<1e-12
+    np.testing.assert_allclose(v['geometry'],x,rtol=0.,atol=1e-12)
+    full=simulate(5,x,T,v['samples']-1)['v10']
+    errors={}
+    for k in (*METRICS,'minFz'):
+        np.testing.assert_allclose(v[k],full[k],rtol=1e-8,atol=1e-8)
+        errors[k]=float(np.max(np.abs(np.asarray(v[k])-full[k])))
+    print('MATLAB lift verification:',delta,errors,flush=True)
+    return dict(planar=delta,v10=errors)
+
 def validate(r,matlab_check=False):
     x=r['x']
     assert read('crawling_updated.json')['geometry']==x
     assert all(r['limits'][k]<=max(r['reference'][k]) for k in ('power','rpm'))
-    assert (HERE/'Project_optimized.m').read_bytes()==_render(x,r['T'],r['trims']).encode('utf-8')
-    rapid=_render(x,[z['period'] for z in r['fast']],[z['trim'] for z in r['fast'][:2]])
+    assert (HERE/'Project_optimized.m').read_bytes()==_render(x,r['T'][:4],r['trims']).encode('utf-8')
+    rapid=_render(x,[z['period'] for z in r['fast'][:4]],[z['trim'] for z in r['fast'][:2]])
     assert (HERE/'Project_fast.m').read_bytes()==rapid.encode('utf-8')
+
+    for label,filename in [('preserved','vaggelis_optimized.m'),('fast','vaggelis_fast.m')]:
+        duration=r[label][4]['period']
+        assert (HERE/filename).read_text(encoding='utf-8')==_render_lift(x,START,x[4],duration)
     data={'x':x,'T':r['T'],'baseline':baseline()}
-    if matlab_check:data['matlab']=compare('v10_check.json',r)
+    if matlab_check:
+        data['matlab']=compare('v10_check.json',r)
+        data['lift_matlab']=check_lift(r)
     for k in ('preserved','fast'):
         out=[]
         for row in r[k]:
@@ -73,7 +108,7 @@ def validate(r,matlab_check=False):
             out.append(z)
         data[k]=out
     # Compare against the nominal geometry evaluated at the same resolution.
-    nominal=[simulate(i+1,x,t,round(4000*t)) for i,t in enumerate([1.,1.25,2.4,2.4])]
+    nominal=[simulate(i+1,x,t,round(4000*t)) for i,t in enumerate([1.,1.25,2.4,2.4,.60])]
     data['nominal']=nominal
     assert max(max(z['torque']) for z in data['preserved'])<=max(max(z['torque']) for z in nominal)+1e-6
     save('validation.json',data)

@@ -11,7 +11,7 @@ from validate import validate
 from report import publish
 
 def main():
-    parser=argparse.ArgumentParser(description='Orsted | geometry, loading and gait periods')
+    parser=argparse.ArgumentParser(description='Orsted | geometry, gait periods and lift duration')
     parser.add_argument('--stage',choices=['all','geometry','periods','check','report'],default='all')
     parser.add_argument('--lengths',choices=['equal','independent','best'],default='equal',
                         help='design carried into the period search, equal by default')
@@ -19,7 +19,7 @@ def main():
     parser.add_argument('--workers',type=int,default=WORKERS)
     parser.add_argument('--fresh',action='store_true',help='force new MATLAB crawling run even on a cache hit')
     parser.add_argument('--both',action='store_true',help='also enforce the recomputed V10 flat power and RPM limits')
-    parser.add_argument('--verify',action='store_true',help='run the full independent V10 solver in MATLAB')
+    parser.add_argument('--verify',action='store_true',help='run independent V10 and lift checks in MATLAB')
     args=parser.parse_args()
     if args.workers<1 or args.generations<1:parser.error('Positive workers and generations required')
     if args.stage in ('all','geometry'):
