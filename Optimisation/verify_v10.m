@@ -1,4 +1,4 @@
-function [checks,r] = verify_v10(x,periods,dt,trims,outputName,lift)
+function [checks,r,history] = verify_v10(x,periods,dt,trims,outputName,lift,withEvents)
 %VERIFY_V10 Recompute all four V10 scenarios independently of Python.
 %   x = [l2 l3 Lb Wb h_flat h_ramp h_one h_four] (m).
 %   periods = [T_flat T_ramp T_one T_four] (s). dt is in seconds.
@@ -9,7 +9,10 @@ function [checks,r] = verify_v10(x,periods,dt,trims,outputName,lift)
 %   outputName defaults to v10_check.json beside this function.
 %   The initial 5 ms reference uses a separate output to keep final checks intact.
 %   With lift=[h_start duration], run only the four-foot lift up to x(5).
-%   r contains the last simulated trajectory with full time histories.
+%   r contains the last trajectory. The optional third output stores joint
+%   histories by case. Set withEvents=true to include both sides of each
+%   change of support or polynomial. The default comparison uses fixed dt.
+%   Use "-" for outputName to skip the JSON export.
 arguments
     x (1,8) double {mustBeFinite,mustBePositive} = [.30 .35 .80 .35 .56 .53 .45 .45]
     periods (1,4) double {mustBeFinite,mustBePositive} = [1 1.25 2.4 2.4]
@@ -17,10 +20,12 @@ arguments
     trims (1,2) double {mustBeFinite} = [-.00128 -.00529]
     outputName (1,1) string = "v10_check.json"
     lift (1,:) double {mustBeFinite,mustBePositive} = zeros(1,0)
+    withEvents (1,1) logical = false
 end
 assert(strlength(outputName)>0 && ~contains(outputName,["/","\",":"]), 'Expected an output filename.');
 assert(dt < min(periods)/4, 'Time step is too large to sample the gait.');
 clockStart = tic;
+history = cell(1,5);
 cfg.use_multibody_grf = true;        % true: πολυσωματική GRF, false: SRB
 cfg.use_kkt_friction  = true;        % true: ενεργός κώνος τριβής Coulomb (KKT)
 cfg.mu_friction       = 0.80;        % Συντελεστής τριβής μ - Εξ. (70)
@@ -304,6 +309,7 @@ end
 for id = ids
     prm = params{id};
     prm.dt = dt;
+    prm.withEvents = withEvents;
     tic
     if id<=2 || id==5
         prm.T_c = periods(id);
@@ -333,9 +339,14 @@ for id = ids
            all(isfinite(r.dq),'all') && all(isfinite(r.F_grf),'all'), 'Invalid V10 state.');
     z = r.F_grf(3,:,:);
     frictionGap = hypot(r.F_grf(1,:,:),r.F_grf(2,:,:)) - cfg.mu_friction*max(z,0);
+    rms_t = @(v) reshape(max(sqrt(trapz(r.t,v.^2,3)/(r.t(end)-r.t(1))),[],2),1,3);
+    if nargout >= 3
+        history{id} = struct('t',r.t,'tau',r.tau,'dq',r.dq);
+    end
     row = struct('caseId',id,'geometry',x,'trims',trims,'period',periods(id),'dt',dt, ...
         'samples',numel(r.t),'torque',peak(r.tau),'power',peak(r.tau.*r.dq), ...
-        'rpm',peak(r.dq)*30/pi,'minFz',min(r.min_Fz), ...
+        'torque_rms',rms_t(r.tau),'power_rms',rms_t(r.tau.*r.dq), ...
+        'rpm_rms',rms_t(r.dq)*30/pi,'rpm',peak(r.dq)*30/pi,'minFz',min(r.min_Fz), ...
         'maxcos3',max(abs(rawC3),[],'all'),'minL2',min(rawL2,[],'all'), ...
         'frictionGap',max(frictionGap,[],'all'), ...
         'clearance',min([calf knee]),'calf',calf,'knee',knee);
@@ -352,6 +363,7 @@ for id = ids
     end
     fprintf('\nV10 case %d (%.1f s elapsed): %s\n',id,toc(clockStart),jsonencode(row));
 end
+if outputName == "-", return, end
 out = fullfile(fileparts(mfilename('fullpath')),outputName);
 [fid,msg] = fopen(out,'wt','n','UTF-8');
 if fid<0
@@ -584,7 +596,11 @@ function res = run_crawling_case(prm, robot, cfg)
     if lifting
         t_sim = linspace(0,T_c,ceil(T_c/prm.dt)+1);
     else
-        t_sim = 0 : prm.dt : (prm.n_cycles * T_c);
+        if prm.withEvents
+            t_sim = gait_times(T_c,prm.dt,prm.n_cycles,robot.crawl_tp(1:end-1));
+        else
+            t_sim = 0 : prm.dt : (prm.n_cycles * T_c);
+        end
     end
     N     = length(t_sim);
 
@@ -769,7 +785,11 @@ function res = run_stair_case(prm, robot, cfg)
         end
     end
 
-    t_sim = 0 : dt : (n_cyc * T_stair);
+    if prm.withEvents
+        t_sim = gait_times(T_stair,dt,n_cyc,[0 u_lo u_hi]);
+    else
+        t_sim = 0 : dt : (n_cyc * T_stair);
+    end
     N     = length(t_sim);
 
     q_all   = zeros(3, 4, N);   dq_all  = zeros(3, 4, N);   ddq_all = zeros(3, 4, N);
@@ -867,6 +887,8 @@ function res = run_stair_case(prm, robot, cfg)
             phase_tot = tn / T_stair - robot.leg_phase(i);
             m_cyc     = floor(phase_tot);
             u_cyc     = phase_tot - m_cyc;
+            if abs(u_cyc-u_lo) < 1e-13, u_cyc = u_lo; end
+            if abs(u_cyc-u_hi) < 1e-13, u_cyc = u_hi; end
             idx_prev  = max(1, min(n_cyc + 2, m_cyc + 1));
             idx_next  = max(1, min(n_cyc + 2, m_cyc + 2));
             y_foot    = robot.h(2, i) + l1_eff;
@@ -1141,4 +1163,12 @@ function [d_min, leg_id] = check_knee_clearance(Pw_k, ter)
             leg_id = i;
         end
     end
+end
+
+function t = gait_times(T,dt,n,offsets)
+    % Sample both sides of support changes and polynomial endpoints.
+    u = linspace(0,n,n*round(T/dt)+1);
+    q = (0:4*n-1)'/4 + offsets;
+    s = unique([q(:).' n]);
+    t = T*unique(round([u s s(2:end)-1e-8 s(1:end-1)+1e-8],13));
 end

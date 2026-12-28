@@ -64,8 +64,10 @@ MA = I2*a2 + Fc2 + MB - MFK - G2;
 tau = [MA;MB];
 dq = [omega2;omega3-omega2];
 peak = @(z) [0, max(abs(z),[],2).'];
+rms_t = @(v) [0, sqrt(trapz(t,v.^2,2)/T).'];
 result = struct('geometry',[l2 l3 h0 hf], 'period',T, 'dt',t(2), ...
     'samples',numel(t), 'torque',peak(tau), 'rpm',peak(dq*30/pi), ...
+    'torque_rms',rms_t(tau),'rpm_rms',rms_t(dq*30/pi),'power_rms',rms_t(tau.*dq), ...
     'power',peak(tau.*dq),'minFz',min(V),'maxFz',max(V));
 out = fullfile(fileparts(mfilename('fullpath')),'lift_check.json');
 [fid,msg] = fopen(out,'wt','n','UTF-8');

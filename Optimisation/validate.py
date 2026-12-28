@@ -1,15 +1,15 @@
-"""Independent peak checks on MATLAB's uniform grid and denser event replay."""
+"""Independent peak and RMS checks on MATLAB's uniform grid and denser event replay."""
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import numpy as np
 from model import CYCLES,HERE,TRIM0,X0,T0,summary
 from geometry import simulate,admissible,save
-from periods import read,allowed,matlab,vector
+from periods import read,allowed,matlab,vector,BOUND_KEYS
 from export_v10 import _render
 from export_lift import _render_lift
 from lift import START
 
-METRICS=('torque','power','rpm')
+METRICS=('torque','torque_rms',*BOUND_KEYS)
 
 def compare(name,final=None):
     rows=read(name)
@@ -25,7 +25,7 @@ def compare(name,final=None):
             assert abs(t-final['T'][c-1])<1e-12
             assert z['minFz']>=-1e-6 and z['frictionGap']<=2e-5
             if c>1:
-                for k in METRICS:
+                for k in final['limits']:
                     if k!='torque' or final['preserveTorque']:
                         assert max(z[k])<=final['limits'][k]+1e-6
         u=np.minimum(np.arange(z['samples'])*z['dt']/t,CYCLES[c])
@@ -41,7 +41,7 @@ def compare(name,final=None):
 def baseline():
     """Generate the 5 ms MATLAB reference once and publish only a verified file."""
     target=HERE/'validation_initial.json'
-    if target.is_file():
+    if target.is_file() and all(all(k in row for k in METRICS) for row in read(target.name)):
         return compare(target.name)
     print('Creating validation_initial.json with MATLAB (V10, 5 ms)...',flush=True)
     with NamedTemporaryFile(dir=HERE,prefix='initial_',suffix='.tmp',delete=False) as f:
@@ -78,13 +78,16 @@ def check_lift(r):
     for k in (*METRICS,'minFz'):
         np.testing.assert_allclose(v[k],full[k],rtol=1e-8,atol=1e-8)
         errors[k]=float(np.max(np.abs(np.asarray(v[k])-full[k])))
+    for measurement in (v,m):
+        for key,bound in r['limits'].items():
+            assert max(measurement[key])<=bound+1e-6
     print('MATLAB lift verification:',delta,errors,flush=True)
     return dict(planar=delta,v10=errors)
 
 def validate(r,matlab_check=False):
     x=r['x']
     assert read('crawling_updated.json')['geometry']==x
-    assert all(r['limits'][k]<=max(r['reference'][k]) for k in ('power','rpm'))
+    assert all(r['limits'][k]<=max(r['reference'][k]) for k in BOUND_KEYS)
     assert (HERE/'Project_optimized.m').read_bytes()==_render(x,r['T'][:4],r['trims']).encode('utf-8')
     rapid=_render(x,[z['period'] for z in r['fast'][:4]],[z['trim'] for z in r['fast'][:2]])
     assert (HERE/'Project_fast.m').read_bytes()==rapid.encode('utf-8')
@@ -104,7 +107,7 @@ def validate(r,matlab_check=False):
             print(k,c,'dt 0.25 ms:',*[round(max(z[n]),6) for n in METRICS],flush=True)
             assert admissible(z)
             if c>1:
-                assert allowed(z,{j:r['limits'][j] for j in ('power','rpm')})
+                assert allowed(z,{j:r['limits'][j] for j in BOUND_KEYS})
             out.append(z)
         data[k]=out
     # Compare against the nominal geometry evaluated at the same resolution.

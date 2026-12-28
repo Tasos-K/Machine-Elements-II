@@ -9,13 +9,13 @@ l_miros = 0.323;
 
 %% TROXIA
 
-T = 0.631;
-t = linspace(0 , T , 100);
+T = 1.224;
+t = linspace(0,T,ceil(T*4000)+1);
 
 tau = t/T; % κλασμα πραγματικου χρονου προς διαρκεια ανυψωσης
-xs = 0;
+xs = 0.0;
 ys = 0.08;
-xf = 0; % bale 0.28125 gia tou tasou
+xf = 0.0; % bale 0.28125 gia tou tasou
 yf = 0.559;
 % Quintic time scaling for smooth motion
 s = 10*tau.^3 - 15*tau.^4 + 6*tau.^5;
@@ -47,11 +47,13 @@ sina = by./b;
 
 alpha = atan2(sina, cosa);
 
+assert(all(b > abs(r2-r3) & b < r2+r3),'Unreachable or singular posture.')
 A = (b.^2 - r2^2 + r3^2)./(2 * b * r3);
-C = + (r3/r2) * sqrt(1 - A.^2);
+D = (b.^2 + r2^2 - r3^2)./(2 * b * r2);
+S = sqrt(max(0,1 - A.^2));
 
-th2 = alpha - asin(C);
-th3 = alpha + acos(A);
+th2 = alpha - atan2((r3/r2)*S,D);
+th3 = alpha + atan2(S,A);
 
 figure(2)
 theme('light')
@@ -69,7 +71,7 @@ grid on
 N = 100;
 figure(3)
 
-for i =1 :N
+for i = round(linspace(1,numel(t),N))
     clf
 
     x0 = 0;
@@ -101,7 +103,7 @@ for i =1 :N
     
     
     xlim([-0.80 0.60])
-    ylim([-0.30 0.60])
+    ylim([-0.30 max(0.60, yf+0.05)])
    
     grid on
     drawnow
@@ -217,3 +219,19 @@ grid on
 figure(7)
 plot(100*tau, V_1d)
 grid on
+
+%% Μέγιστες και ενεργές τιμές στις αρθρώσεις
+
+nA = omega2*30/pi;
+nB = (omega3 - omega2)*30/pi;
+PA = MA.*omega2;
+PB = MB.*(omega3 - omega2);
+
+fprintf('\n%-12s %12s %12s %12s\n','Άρθρωση','|M| [Nm]','|n| [rpm]','|P| [W]')
+fprintf('%-12s %12.4f %12.4f %12.4f\n','Ισχίο',max(abs(MA)),max(abs(nA)),max(abs(PA)))
+fprintf('%-12s %12.4f %12.4f %12.4f\n','Γόνατο',max(abs(MB)),max(abs(nB)),max(abs(PB)))
+rms_t = @(v) sqrt(trapz(t,v.^2)/T);
+fprintf('\n%-12s %12s %12s %12s\n','Άρθρωση','M_rms [Nm]','n_rms [rpm]','P_rms [W]')
+fprintf('%-12s %12.4f %12.4f %12.4f\n','Ισχίο',rms_t(MA),rms_t(nA),rms_t(PA))
+fprintf('%-12s %12.4f %12.4f %12.4f\n','Γόνατο',rms_t(MB),rms_t(nB),rms_t(PB))
+fprintf('\nT = %.4f s, Vmin = %.4f N, Vmax = %.4f N\n',T,min(V_1d),max(V_1d))

@@ -40,7 +40,7 @@ th3 = alpha + atan2(S,A);""")
 
     code += r"""
 
-%% Μέγιστα μεγέθη στις αρθρώσεις
+%% Μέγιστες και ενεργές τιμές στις αρθρώσεις
 
 nA = omega2*30/pi;
 nB = (omega3 - omega2)*30/pi;
@@ -50,6 +50,10 @@ PB = MB.*(omega3 - omega2);
 fprintf('\n%-12s %12s %12s %12s\n','Άρθρωση','|M| [Nm]','|n| [rpm]','|P| [W]')
 fprintf('%-12s %12.4f %12.4f %12.4f\n','Ισχίο',max(abs(MA)),max(abs(nA)),max(abs(PA)))
 fprintf('%-12s %12.4f %12.4f %12.4f\n','Γόνατο',max(abs(MB)),max(abs(nB)),max(abs(PB)))
+rms_t = @(v) sqrt(trapz(t,v.^2)/T);
+fprintf('\n%-12s %12s %12s %12s\n','Άρθρωση','M_rms [Nm]','n_rms [rpm]','P_rms [W]')
+fprintf('%-12s %12.4f %12.4f %12.4f\n','Ισχίο',rms_t(MA),rms_t(nA),rms_t(PA))
+fprintf('%-12s %12.4f %12.4f %12.4f\n','Γόνατο',rms_t(MB),rms_t(nB),rms_t(PB))
 fprintf('\nT = %.4f s, Vmin = %.4f N, Vmax = %.4f N\n',T,min(V_1d),max(V_1d))
 """
     return code

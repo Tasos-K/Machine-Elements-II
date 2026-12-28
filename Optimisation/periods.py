@@ -11,6 +11,7 @@ from export_lift import export_lift
 from lift import START, G, evaluate_lift, planar
 
 # Search the first admissible speed range, then refine periods to 1 ms.
+BOUND_KEYS = ('power','rpm','power_rms','rpm_rms')
 STEP_MS = 20
 MAX_MS = 6000
 
@@ -37,7 +38,7 @@ def reference(x,fresh=False):
         if not (HERE/name).exists():return False
         r=read(name)
         return (r.get('valid') and np.allclose(x,r['geometry'],rtol=0,atol=1e-12)
-                and r['period']==1 and all(0<max(r[k])<np.inf for k in ('rpm','power')))
+                and r['period']==1 and all(k in r and 0<max(r[k])<np.inf for k in BOUND_KEYS))
     if fresh or not matches():matlab('crawling_reference('+vector(x)+');')
     if not matches():raise ValueError('crawling_reference returned no valid result for the chosen design.')
     return read(name)
@@ -96,7 +97,7 @@ def lift_times(x,limits,h0=START):
     """
     hf=float(x[4])
     lower=int(np.ceil(1000*np.sqrt((10/np.sqrt(3))*(hf-h0)/G)))
-    cap={k:limits[k] for k in ('power','rpm')}
+    cap={k:limits[k] for k in BOUND_KEYS}
     first_planar=first_fast=None
     for ms in range(lower,MAX_MS+1):
         t=ms/1000
@@ -116,11 +117,11 @@ def stage_two(mode='equal',fresh=False,both=False):
     x=np.array(s['x'])
     rows=check(x)
     ref=reference(x,fresh)
-    primary={k:max(ref[k]) for k in ('power','rpm')}
+    primary={k:max(ref[k]) for k in BOUND_KEYS}
     flat={k:max(rows[0][k]) for k in primary}
     limits={k:min(v,flat[k]) if both else v for k,v in primary.items()}
     limits['torque']=worst(rows)
-    print('Post-optimization reference (W, rpm):',primary,flush=True)
+    print('Post-optimization limits (peak and RMS):',primary,flush=True)
     rapid,keep=[rows[0]],[rows[0]]
     for c in (2,3,4):
         a,b=times(c,x,rows[c-1],limits)

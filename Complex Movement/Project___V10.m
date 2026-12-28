@@ -41,7 +41,7 @@ robot.h = [ -robot.Lb/2, -robot.Lb/2,  robot.Lb/2,  robot.Lb/2 ;
                       0,           0,           0,           0 ];
 
 robot.leg_side  = [+1, -1, +1, -1];          % +1: αριστερά, -1: δεξιά
-robot.leg_phase = [0.00, 0.25, 0.50, 0.75];  % Σειρά ανύψωσης: RL -> FL -> RR -> FR
+robot.leg_phase = [0.00, 0.50, 0.25, 0.75];  % Σειρά ανύψωσης: RL -> FL -> RR -> FR
 
 % 1.3 Μάζες [kg] και τανυστές αδράνειας [kg*m^2]
 robot.g      = 9.80665;
@@ -299,7 +299,7 @@ for c = cfg.run_cases
             p1 = struct( ...
                 'slope_deg', 0,      'n_cycles', 10,    'dt',      0.001, ...
                 'T_c',       1.0,    'h_c',      0.559,  'S_len',   0.75, ...
-                'A_y',       0.05,   'z_scale',  1.0,   'dx_trim', -0.00128, ...
+                'A_y',       0.05,   'z_scale',  1.0,   'dx_trim', -0.0009038770861761302, ...
                 'auto_trim', false );
             if p1.auto_trim
                 p_tmp = p1;  p_tmp.n_cycles = 1;
@@ -319,7 +319,7 @@ for c = cfg.run_cases
             p2 = struct( ...
                 'slope_deg', 15,     'n_cycles', 10,    'dt',      0.001, ...
                 'T_c',       1.183,    'h_c',      0.536,  'S_len',   0.48, ...
-                'A_y',       0.05,   'z_scale',  0.65,   'dx_trim', -0.00529, ...
+                'A_y',       0.05,   'z_scale',  0.65,   'dx_trim', -0.004576187043770357, ...
                 'auto_trim', false );
             if p2.auto_trim
                 p_tmp = p2;  p_tmp.n_cycles = 1;
@@ -357,7 +357,7 @@ for c = cfg.run_cases
                 'x_edges',   [-1.50, 1.00, 1.40, 1.80, 2.20, 3.60, 4.00, 4.40, 4.80, 9.00], ...
                 'z_levels',  [ 0.00, 0.20, 0.40, 0.60, 0.80, 0.60, 0.40, 0.20, 0.00], ...
                 'n_cycles',  15,    'dt',        0.001, ...
-                'T_stair',   2.400,   'h_stair',   0.460,  'S_step', 0.40, ...
+                'T_stair',   2.4,   'h_stair',   0.46,  'S_step', 0.40, ...
                 'A_y',       0.080, 'k_sway',    2.3,   'A_phi_deg', 1.5, ...
                 'x_c',      -0.04,  'w_sm',      0.22,  'u_pad',  0.03, ...
                 'h_boost',   0.025 );
@@ -390,7 +390,7 @@ for idx = 1:n_act
     names_c{idx} = r.short;
 
     all_peak_tau(:, idx) = squeeze(max(max(abs(r.tau), [], 3), [], 2));
-    all_rms_tau(:, idx)  = squeeze(max(sqrt(mean(r.tau.^2, 3)), [], 2));
+    all_rms_tau(:, idx)  = max(sqrt(trapz(r.t,r.tau.^2,3)/(r.t(end)-r.t(1))),[],2);
     all_max_rpm(:, idx)  = squeeze(max(max(abs(r.dq),  [], 3), [], 2)) * 60 / (2*pi);
     all_pk_p(idx)        = max(abs(r.tau .* r.dq), [], 'all');
     all_min_fz(idx)      = min(r.min_Fz);
@@ -425,6 +425,16 @@ if n_act > 0
             cstr(sprintf('%5.1f / %5.1f / %5.1f', max(all_rms_tau,  [], 2)), 21), ...
             cstr(sprintf('%5.0f / %5.0f / %5.0f', max(all_max_rpm,  [], 2)), 21), ...
             cstr(sprintf('%.0f', max(all_pk_p)), 12), sep_eq);
+end
+
+
+for idx = 1:n_act
+    r = results{valid_c(idx)};
+    rms_t = @(v) max(sqrt(trapz(r.t,v.^2,3)/(r.t(end)-r.t(1))),[],2);
+    all_rms_rpm(:,idx) = rms_t(r.dq)*30/pi;
+    all_rms_power(:,idx) = rms_t(r.tau.*r.dq);
+    fprintf('%s   RMS    %.3f Nm    %.3f rpm    %.3f W\n', names_c{idx}, ...
+        max(all_rms_tau(:,idx)),max(all_rms_rpm(:,idx)),max(all_rms_power(:,idx)))
 end
 
 hdr2 = 'ΠΙΝΑΚΑΣ 2: ΕΥΣΤΑΘΕΙΑ, ΓΕΩΜΕΤΡΙΑ & ΔΙΑΚΕΝΑ';
@@ -471,7 +481,7 @@ for c = cfg.run_cases
     w_m      = act.N_gear .* r.dq;
 
     all_tm_pk(:,end+1)  = squeeze(max(max(abs(tau_m), [], 3), [], 2));          
-    all_tm_rms(:,end+1) = squeeze(max(sqrt(mean(tau_m.^2, 3)), [], 2));         
+    all_tm_rms(:,end+1) = max(sqrt(trapz(r.t,tau_m.^2,3)/(r.t(end)-r.t(1))),[],2);         
     all_nm_pk(:,end+1)  = squeeze(max(max(abs(w_m),   [], 3), [], 2)) * 30/pi;  
     all_pm_pk(:,end+1)  = squeeze(max(max(abs(tau_m .* w_m), [], 3), [], 2));   
 end
@@ -743,7 +753,7 @@ function res = run_crawling_case(prm, robot, cfg)
     [R_ramp, ~, ~, ~, ~] = robot.body_kin(0, alpha, 0,  0,0,0,  0,0,0);   % Εξ. (1)
     g_R = R_ramp' * [0; 0; -robot.g];
 
-    t_sim = 0 : prm.dt : (prm.n_cycles * T_c);
+    t_sim = gait_times(T_c,prm.dt,prm.n_cycles,robot.crawl_tp(1:end-1));
     N     = length(t_sim);
 
     q_all   = zeros(3, 4, N);   dq_all  = zeros(3, 4, N);   ddq_all = zeros(3, 4, N);
@@ -912,7 +922,7 @@ function res = run_stair_case(prm, robot, cfg)
         end
     end
 
-    t_sim = 0 : dt : (n_cyc * T_stair);
+    t_sim = gait_times(T_stair,dt,n_cyc,[0 u_lo u_hi]);
     N     = length(t_sim);
 
     q_all   = zeros(3, 4, N);   dq_all  = zeros(3, 4, N);   ddq_all = zeros(3, 4, N);
@@ -1010,6 +1020,8 @@ function res = run_stair_case(prm, robot, cfg)
             phase_tot = tn / T_stair - robot.leg_phase(i);
             m_cyc     = floor(phase_tot);
             u_cyc     = phase_tot - m_cyc;
+            if abs(u_cyc-u_lo) < 1e-13, u_cyc = u_lo; end
+            if abs(u_cyc-u_hi) < 1e-13, u_cyc = u_hi; end
             idx_prev  = max(1, min(n_cyc + 2, m_cyc + 1));
             idx_next  = max(1, min(n_cyc + 2, m_cyc + 2));
             y_foot    = robot.h(2, i) + l1_eff;
@@ -1595,8 +1607,6 @@ function run_common_anim_loop(fig, ax, r, cfg, n_up, show_swing_trail)
         'Units', 'normalized', 'Position', [bx(5) by bw(5) bh], ...
         'Callback', @on_replay);
 
-    dt_sim    = r.t(2) - r.t(1);
-    trail_pts = round(0.65 / dt_sim);
     N_tot     = length(r.t);
 
     fig.UserData = struct('is_running', false, 'restart_req', false);
@@ -1655,7 +1665,7 @@ function run_common_anim_loop(fig, ax, r, cfg, n_up, show_swing_trail)
                     if ~get(h_pause, 'Value'), t_anim = t_anim + dt_real * speed; end
                 end
 
-                k = min(N_tot, floor(t_anim / dt_sim) + 1);
+                k = find(r.t <= max(t_anim,0),1,'last');
                 if k == k_prev
                     drawnow;
                     pause(0.01);
@@ -1680,7 +1690,7 @@ function run_common_anim_loop(fig, ax, r, cfg, n_up, show_swing_trail)
 
                 st_w   = zeros(3, 4);
                 n_st_w = 0;
-                k0_tr  = max(1, k - trail_pts);
+                k0_tr  = find(r.t >= r.t(k)-0.65,1,'first');
                 for i = 1:4
                     p0 = r.Pw(:,1,i,k);  p1 = r.Pw(:,2,i,k);  p2 = r.Pw(:,3,i,k);  p3 = r.Pw(:,4,i,k);
                     set(h_l1(i), 'XData', [p0(1) p1(1)], 'YData', [p0(2) p1(2)], 'ZData', [p0(3) p1(3)]);
@@ -1742,4 +1752,11 @@ function run_common_anim_loop(fig, ax, r, cfg, n_up, show_swing_trail)
             fprintf('   Ολοκληρώθηκε: %s\n', vid_file);
         end
     end
+end
+function t = gait_times(T,dt,n,offsets)
+    % Sample both sides of support changes and polynomial endpoints.
+    u = linspace(0,n,n*round(T/dt)+1);
+    q = (0:4*n-1)'/4 + offsets;
+    s = unique([q(:).' n]);
+    t = T*unique(round([u s s(2:end)-1e-8 s(1:end-1)+1e-8],13));
 end

@@ -1,6 +1,6 @@
 """Vertical start-up. Same height law and leg branch as vaggelis.m."""
 import numpy as np
-from model import _core, summarize_samples, JOINT
+from model import _core, summarize_samples, JOINT, time_rms
 
 START = .080           # hip above ground [m], underside just tangent at t=0
 NOMINAL = .600         # duration in the source [s]
@@ -16,7 +16,7 @@ def motion(h0,hf,T,u):
             d*30*u*u*(1-u)**2/T,
             d*60*u*(1-u)*(1-2*u)/T**2)
 
-def planar(a,b,h0,hf,T,u):
+def planar(a,b,h0,hf,T,u,*,history=False):
     """Solve the planar equations of vaggelis.m for a thigh a and shank b.
     p and q are signed vertical projections above and below the knee.
     They can have opposite signs for unequal links.
@@ -47,6 +47,8 @@ def planar(a,b,h0,hf,T,u):
     MA=m*a*a/3*a2-m/2*d*acc+MB+d*fy-p*fx-m*G*d/2
     tau=np.column_stack((np.zeros_like(u),MA,MB))
     speed=np.column_stack((np.zeros_like(u),w2,w3-w2))
+    if history:
+        return np.stack((tau,speed*30/np.pi,tau*speed),axis=1)
     loc={}
     row=dict(case=5,name='lift',h0=h0,hf=float(hf),period=float(T),samples=len(u),
              trim=None,minFz=float(N.min()),maxFz=float(N.max()),peaks=loc,
@@ -54,13 +56,14 @@ def planar(a,b,h0,hf,T,u):
              maxcos3=float(np.max(np.abs((h*h-a*a-b*b)/(2*a*b)))),
              pitch=float(np.degrees(np.arctan2(d,p)).max()))
     for name,val in zip(FIELDS,(tau,speed*30/np.pi,tau*speed)):
+        row[name+'_rms']=time_rms(u,val).tolist()
         val=np.abs(val)
         i,j=np.unravel_index(val.argmax(),val.shape)
         row[name]=val.max(axis=0).tolist()
         loc[name]=dict(value=float(val[i,j]),time=float(T*u[i]),leg='all',joint=JOINT[j])
     return row
 
-def spatial(x,h0,hf,T,u):
+def spatial(x,h0,hf,T,u,*,history=False):
     """Countercheck the same motion in V10 with all four feet stationary."""
     x=np.ascontiguousarray(x,dtype=float)
     L,W=x[2:4]/2
@@ -79,6 +82,8 @@ def spatial(x,h0,hf,T,u):
     status=_core(len(u),x,1,data,hips,0,nil,nil,.8,out)
     if status or not np.isfinite(out).all():
         raise ValueError('V10 lift balance failed')
+    if history:
+        return out[:,:36].reshape(-1,3,12)
     return summarize_samples(5,T,u,out)
 
 def evaluate_lift(x,T,n,h0=START):
@@ -91,6 +96,8 @@ def evaluate_lift(x,T,n,h0=START):
              minFz=min(p['minFz'],s['minFz']))
     for name in FIELDS:
         row[name]=np.maximum(p[name],s[name]).tolist()
+        rms=name+'_rms'
+        row[rms]=np.maximum(p[rms],s[rms]).tolist()
         label='v10' if max(s[name])>max(p[name]) else 'planar'
         row['peaks'][name]=dict(row[label]['peaks'][name],model=label)
     return row

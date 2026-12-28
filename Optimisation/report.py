@@ -1,4 +1,4 @@
-"""Greek comparison sheet and machine-readable joint peaks for the five cases."""
+"""Joint peaks and time RMS, comparisons and autonomous SVG graphics."""
 import csv
 from math import atan2, degrees
 from geometry import HERE, worst
@@ -32,7 +32,8 @@ def export_csv(groups, x):
                     'period_s', 'trim_m', 'joint', 'abs_torque_Nm', 'abs_power_W',
                     'abs_speed_rpm', 'min_Fz_N', 'edge_m', 'duration_s', 'h0_m',
                     'hf_m', 'planar_max_Fz_N', 'planar_abs_torque_Nm', 'planar_abs_power_W',
-                    'planar_abs_speed_rpm', 'v10_abs_torque_Nm', 'v10_abs_power_W', 'v10_abs_speed_rpm'])
+                    'planar_abs_speed_rpm', 'v10_abs_torque_Nm', 'v10_abs_power_W', 'v10_abs_speed_rpm',
+                    'torque_rms_Nm','rpm_rms','power_rms_W'])
         for label, rows in groups.items():
             original = label == 'initial'
             geom = X0 if original else x
@@ -48,7 +49,7 @@ def export_csv(groups, x):
                                 None if lift else z['period'], trim, axis, z['torque'][j],
                                 z['power'][j], z['rpm'][j], z['minFz'], z.get('corner'),
                                 z['period'] if lift else None, z.get('h0'), z.get('hf'),
-                                z.get('maxFz'), *extra])
+                                z.get('maxFz'), *extra, z['torque_rms'][j], z['rpm_rms'][j], z['power_rms'][j]])
 
 
 def table(rows, old, scale):
@@ -127,8 +128,8 @@ def lift_chart(r):
     row=r['rows'][4]
     limit=r['limits']['power']
     center=round(row['period']*1000)
-    left=10*floor((min(r['liftPlanarMin']*1000,center)-22)/10)
-    right=10*ceil((center+16)/10)
+    left=50*floor((min(600,r['liftPlanarMin']*1000,center))/50)
+    right=50*ceil((center+46)/50)
     ticks=max(1,round((right-left)/60))
     times=sorted(set(range(left,right+1,ticks))|{center,center-1,right})
     vals=[evaluate_lift(r['x'],ms/1000,4*ms,row['h0']) for ms in times]
@@ -144,7 +145,7 @@ def lift_chart(r):
     for p in range(low,high+1,max(5,5*ceil((high-low)/35))):
         y=yy(p)
         lines.append(f'<path d="M65 {y}h695" stroke="#d4dfe3"/><text x="55" y="{y+5}" text-anchor="end">{p}</text>')
-    for ms in range(left,right+1,10):
+    for ms in range(left,right+1,10*max(1,ceil((right-left)/120))):
         x=xx(ms)
         lines.append(f'<path d="M{x} 56V255" stroke="#e1e7eb"/><text x="{x}" y="276" text-anchor="middle">{ms}</text>')
     lines.append(f'<path d="M65 {yy(limit)}h695" stroke="#aa561b" stroke-dasharray="6 4" stroke-width="2"/><text x="768" y="{yy(limit)+5}" fill="#9d490d">Όριο {f(limit)} W</text>')
@@ -157,6 +158,16 @@ def lift_chart(r):
     x=xx(center)
     lines.append(f'<path d="M{x} 54V255" stroke="#162f43" stroke-dasharray="3 4"/><text x="{x}" y="48" text-anchor="middle" font-weight="bold">{center} ms</text><circle cx="{x}" cy="{y}" r="5" fill="#007469" stroke="white" stroke-width="1.5"/></g></svg>')
     return ''.join(lines)
+
+def rms_summary(rows):
+    names=('torque_rms','torque','rpm_rms','rpm','power_rms','power')
+    body=[]
+    for i,z in enumerate(rows,1):
+        nums=''.join(f'<td>{f(peak(z,key),3)}</td>' for key in names)
+        body.append(f'<tr><th scope="row">{CASES[i]}</th><td>{f(z["period"],3)}</td>{nums}</tr>')
+    return """<div class="scroll"><table><thead><tr><th>Κίνηση</th><th>T (s)</th>
+    <th>τ RMS (N·m)</th><th>|τ| max</th><th>n RMS (rpm)</th><th>|n| max</th>
+    <th>P RMS (W)</th><th>|P| max</th></tr></thead><tbody>"""+''.join(body)+'</tbody></table></div>'
 
 def publish(r):
     old = read('initial.json')['rows']
@@ -194,6 +205,7 @@ def publish(r):
                  f"Στα {lift['h0']*1000:.0f} mm η βάση του κορμού ξεκινά στο επίπεδο του δαπέδου. "
                  "Το φορτίο παραλαμβάνουν εξαρχής τα τέσσερα πόδια.</p>")
     chart=lift_chart(r)
+    prev=r['liftPreviousMs']
     (HERE/'lift_power.svg').write_text(chart.replace('width="100%"','width="890" height="312"',1),encoding='utf-8')
     page = f"""<!doctype html><html lang="el"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -209,14 +221,23 @@ def publish(r):
     <p><b>Ανύψωση από {lift['h0']*1000:.0f} σε {lift['hf']*1000:.0f} mm</b> με πολυώνυμο 5ου βαθμού
     και τα τέσσερα πέλματα ακίνητα. Η αυτοτελής μελέτη της ανύψωσης είχε
     μηρό και κνήμη 400 mm, ύψη 70 και 500 mm και διάρκεια 0,600 s.</p>
-    <p class="ref">Η επίπεδη βάδιση του μοντέλου <b>crawling</b> με τις νέες διαστάσεις δίνει
-    <b>{f(peak(ref,'power'))} W</b> και <b>{f(peak(ref,'rpm'))} rpm</b>. {ref_text}</p>
+    <h2>Όρια στροφών και ισχύος</h2>
+    <p class="ref">Τα όρια του Πίνακα 6.1 προκύπτουν από την οριζόντια βάδιση του ποδιού 1 με τις νέες διαστάσεις.
+    {ref_text} Η ξεχωριστή επίλυση των τεσσάρων ποδιών σε οριζόντιο επίπεδο χρησιμοποιείται για την επιλογή των διαστάσεων.</p>
+    <p>Για τις στροφές ισχύουν όρια {f(limits['rpm'],3)} rpm κατά μέτρο και {f(limits['rpm_rms'],3)} rpm RMS.
+    Για την ισχύ τα αντίστοιχα όρια είναι {f(limits['power'],3)} W και {f(limits['power_rms'],3)} W RMS.</p>
+    <h2>Περίοδοι και φορτία στις αρθρώσεις</h2>
+    {rms_summary(keep[1:])}
+    <p class="note">Η πρώτη στήλη κάθε ζεύγους δίνει την ενεργό τιμή και η δεύτερη τη μέγιστη απόλυτη τιμή στην ίδια μονάδα.</p>
     <h2>Διατήρηση της μέγιστης ροπής της πρώτης φάσης</h2>
     <p class="note">Οι γκρίζες γραμμές δείχνουν τις αρχικές ροπές και οι <em>πράσινες</em> τις τελικές.
     Τα μέγιστα είναι απόλυτα και υπολογίζονται χωριστά. Το T δηλώνει περίοδο βάδισης ή διάρκεια ανύψωσης.</p>
     {table(keep,old,scale)}
     {lift_models(r)}
+    <h2>Μέγιστη ισχύς κατά την ανύψωση</h2>
     {chart}
+    <p>Τη διάρκεια της ανύψωσης καθορίζει η ενεργός ισχύς στο γόνατο. Στα {f(prev['period'],3)} s η ενεργός ισχύς φτάνει τα {f(peak(prev,'power_rms'),3)} W.
+    Στα {f(lift['period'],3)} s απαιτούνται {f(peak(lift,'power_rms'),3)} W με όριο {f(limits['power_rms'],3)} W.</p>
     {compare}
     <p>Στο επίπεδο μοντέλο η αντίδραση ανά πέλμα κυμαίνεται από {f(lift['planar']['minFz'])} έως {f(lift['planar']['maxFz'])} N. Στο V10 το ελάχιστο είναι {f(lift['v10']['minFz'])} N.</p>
     <h2>Ταχύτερη λύση εντός των ορίων ισχύος και στροφών</h2>
@@ -228,11 +249,11 @@ def publish(r):
     <details><summary>Αρχικά δεδομένα των δύο μοντέλων</summary>{table(old,old,scale)}</details>
     <details><summary>Νέα γεωμετρία με τους αρχικούς χρόνους</summary>{table(r['nominal'],old,scale)}</details>
     <footer class="note">Η αναζήτηση έγινε αριθμητικά, χωρίς εγγύηση ολικού ελαχίστου.
-    Τα μέγιστα ανά άρθρωση δίνονται στον <a href="peaks.csv">αναλυτικό πίνακα</a>.</footer>
+    Οι τιμές αναφέρονται στις αρθρώσεις.</footer>
     </main></body></html>"""
     (HERE/'results.html').write_text(page, encoding='utf-8')
     print('Geometry [m]:', x)
-    print('Reference crawling [W, rpm]:', peak(ref,'power'), peak(ref,'rpm'))
+    print('Flat limits [W, rpm, W RMS, rpm RMS]:', peak(ref,'power'), peak(ref,'rpm'), peak(ref,'power_rms'), peak(ref,'rpm_rms'))
     for key, rows in groups.items():
         print(key, '[s]', [m['period'] for m in rows], 'max [N m]', round(worst(rows),6))
     print(HERE/'results.html')

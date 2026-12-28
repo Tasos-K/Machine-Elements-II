@@ -643,7 +643,7 @@ Pk = tauk .* omegak;
 Ph = tauh .* omega4;
 Pr = taur .* phi_d;
 
-%% Peaks at the joint outputs
+%% Peak and time RMS at the joint outputs
 tau = [taur; tauh; tauk];
 speed = [phi_d; omega4; omegak];
 power = [Pr; Ph; Pk];
@@ -655,7 +655,12 @@ ref.joints = {'roll','pitch','knee'};
 ref.power = max(abs(power),[],2).';
 ref.rpm = max(abs(speed),[],2).' * (30/pi);
 ref.torque = max(abs(tau),[],2).';
-ref.units = struct('power','W','rpm','rpm','torque','N m');
+rms_t = @(z) sqrt(trapz(t_i,z.^2,2)/T).';
+ref.power_rms = rms_t(power);
+ref.rpm_rms = rms_t(speed)*(30/pi);
+ref.torque_rms = rms_t(tau);
+ref.units = struct('power','W','rpm','rpm','torque','N m', ...
+    'power_rms','W','rpm_rms','rpm','torque_rms','N m');
 ref.period = T;
 ref.samples = N;
 end

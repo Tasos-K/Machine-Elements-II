@@ -71,9 +71,23 @@ def summary(case,x,T,u,mu=.8,trim=None):
     out=evaluate(case,x,T,u,mu,trim)
     return summarize_samples(case,T,u,out,trim)
 
+def time_rms(u, values):
+    """Time RMS per joint. The phase u=t/T can include extra event samples."""
+    u=np.asarray(u,dtype=float)
+    dt=np.diff(u)
+    if not dt.size or u[-1]<=u[0] or np.any(dt<0):
+        raise ValueError('Expected ordered samples spanning a positive duration.')
+    w=np.empty_like(u)
+    w[0],w[-1]=dt[0],dt[-1]
+    w[1:-1]=dt[:-1]+dt[1:]
+    w*=.5/(u[-1]-u[0])
+    return np.sqrt(np.einsum('i,i...->...',w,np.square(values)))
+
 def summarize_samples(case,T,u,out,trim=None):
     vals=np.abs(out[:,:36]).reshape(-1,3,4,3)
     peak=vals.max(axis=(0,2))
+    # Integrate each actuator before selecting the most loaded leg.
+    rms=time_rms(u,vals).max(axis=1)
     loc={}
     for i,k in enumerate(('torque','rpm','power')):
         t,l,j=np.unravel_index(vals[:,i].argmax(),vals[:,i].shape)
@@ -82,6 +96,7 @@ def summarize_samples(case,T,u,out,trim=None):
     high=out[:,36:].max(axis=0)
     return dict(case=case,name=NAMES[case-1],trim=trim,period=float(T), samples=len(u),
         torque=peak[0].tolist(),rpm=peak[1].tolist(),power=peak[2].tolist(),peaks=loc,
+        torque_rms=rms[0].tolist(),rpm_rms=rms[1].tolist(),power_rms=rms[2].tolist(),
         minFz=float(low[0]),frictionGap=float(high[1]),forceError=float(high[2]),
         momentError=float(high[3]),maxcos3=float(high[4]),minL2=float(low[5]),
         minSin=float(low[6]),penetration=max(0.,float(-low[7])),

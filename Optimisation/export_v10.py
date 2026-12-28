@@ -48,14 +48,50 @@ def _render(x, periods, trims):
     if min(x + periods) <= 0 or periods[0] != 1.0 or x[3] >= x[2]:
         raise ValueError("Require positive dimensions and periods, Wb < Lb and T1 = 1 s")
 
-    source = _template()
+    source = _template().replace("\r\n","\n")
     for key, value in zip(("l2", "l3", "Lb", "Wb"), x[:4]):
         source = _replace(source, key, [value], robot=True)
     source = _replace(source, "h_c", x[4:6])
     source = _replace(source, "h_stair", x[6:])
     source = _replace(source, "T_c", [None, periods[1]])
     source = _replace(source, "T_stair", periods[2:])
-    return _replace(source, "dx_trim", trims)
+    source = _replace(source, "dx_trim", trims)
+    source = source.replace("squeeze(max(sqrt(mean(r.tau.^2, 3)), [], 2))",
+                            "max(sqrt(trapz(r.t,r.tau.^2,3)/(r.t(end)-r.t(1))),[],2)")
+    # Use the same half-open intervals in MATLAB and Python at contact switches.
+    anchor = '            u_cyc     = phase_tot - m_cyc;'
+    assert source.count(anchor)==1
+    source = source.replace(anchor,anchor+"""
+            if abs(u_cyc-u_lo) < 1e-13, u_cyc = u_lo; end
+            if abs(u_cyc-u_hi) < 1e-13, u_cyc = u_hi; end""")
+    # Share the MATLAB time grid with the independent plotting routine.
+    helper = (HERE / "verify_v10.m").read_text(encoding="utf-8")
+    source += "\n" + helper[helper.index("function t = gait_times("):]
+    for old,new in [
+        ("t_sim = 0 : prm.dt : (prm.n_cycles * T_c);",
+         "t_sim = gait_times(T_c,prm.dt,prm.n_cycles,robot.crawl_tp(1:end-1));"),
+        ("t_sim = 0 : dt : (n_cyc * T_stair);",
+         "t_sim = gait_times(T_stair,dt,n_cyc,[0 u_lo u_hi]);"),
+        ("squeeze(max(sqrt(mean(tau_m.^2, 3)), [], 2))",
+         "max(sqrt(trapz(r.t,tau_m.^2,3)/(r.t(end)-r.t(1))),[],2)"),
+        ("    dt_sim    = r.t(2) - r.t(1);\n    trail_pts = round(0.65 / dt_sim);\n", ""),
+        ("min(N_tot, floor(t_anim / dt_sim) + 1)", "find(r.t <= max(t_anim,0),1,'last')"),
+        ("max(1, k - trail_pts)", "find(r.t >= r.t(k)-0.65,1,'first')")]:
+        if source.count(old)!=1:
+            raise ValueError("Unexpected V10 time sampling: "+old)
+        source = source.replace(old,new)
+    idx = source.index("hdr2 = ")
+    return source[:idx] + r"""
+for idx = 1:n_act
+    r = results{valid_c(idx)};
+    rms_t = @(v) max(sqrt(trapz(r.t,v.^2,3)/(r.t(end)-r.t(1))),[],2);
+    all_rms_rpm(:,idx) = rms_t(r.dq)*30/pi;
+    all_rms_power(:,idx) = rms_t(r.tau.*r.dq);
+    fprintf('%s   RMS    %.3f Nm    %.3f rpm    %.3f W\n', names_c{idx}, ...
+        max(all_rms_tau(:,idx)),max(all_rms_rpm(:,idx)),max(all_rms_power(:,idx)))
+end
+
+""" + source[idx:]
 
 
 def export_v10(x, periods, trims, fast=False):
