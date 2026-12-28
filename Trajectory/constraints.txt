@@ -1,0 +1,58 @@
+# Example ONLY: planar 2R serial-link quadruped leg, hip fixed at (0,0).
+# Replace ALL physical parameters with measurements of your own robot.
+# x horizontal (m), y vertical UP (m), time seconds.
+# Four-point OPEN swing trajectory; stance is excluded from optimization.
+# C2 means continuous position, velocity and acceleration at internal junctions.
+# OPEN C2 uses FIVE cubic Hermite segments, including two automatic interior knots.
+# Exactly four user POINTs; velocity and acceleration at both ends are hard constraints.
+C2
+TOTAL_TIME 0.25
+MIN_SEGMENT_TIME 0.005
+# 0: lift-off at left edge of stance
+POINT 0.00 0.00 0.00
+# 1: vertically above left edge; height and time optimized
+POINT free 0.00 free
+# 2: vertically above right edge; height and time optimized
+POINT free 0.5625 free
+# 3: touchdown at right edge of stance
+POINT 0.25 0.5625 0.00
+# No upper bound on height; intermediate waypoints at least 0.15 m above ground.
+WAYPOINT_BOUND 1 y 0.05 free hard
+WAYPOINT_BOUND 2 y 0.05 free hard
+
+# Exact C2 matching to omitted straight stance (velocity, acceleration).
+# ENDPOINT_C2 start|end vx vy ax ay. No penalty weights.
+ENDPOINT_C2 start -0.75 0.0 0.0 0.0
+ENDPOINT_C2 end   -0.75 0.0 0.0 0.0
+
+# Simplified two-revolute-joint (serial) leg, NOT a 3-bar linkage.
+LEG_MODEL 2R
+LEG_LENGTHS 0.30 0.30
+LEG_MASSES 0.5 0.5 0.00
+LEG_COM 0.115 0.115
+LEG_INERTIA 0.0015 0.0010
+HIP_ORIGIN 0.0 0.0
+GRAVITY 9.80665
+IK_BRANCH -1
+# Optimize positive motor shaft work, efficiency=1.0 (no regen credit)
+POWER_OBJECTIVE positive 1.0 1.0
+# Optional constant external force ON foot, not a contact-force model
+FOOT_FORCE 0.0 0.0
+# Optional soft joint limits (radians) and common torque/speed bounds
+JOINT_LIMITS -3.14 3.14 -3.14 3.14
+MOTOR_LIMITS 15.0 35.0
+LEG_PENALTY 10000 1000
+# Jerk is now secondary/off unless enabled
+MINIMIZE_JERK 0.00000001
+SAMPLES_PER_SEGMENT 30
+OPTIMIZER_STEPS 1000
+
+# The solver internally inserts two extra support knots, producing five cubic segments.
+# No segment-indexed constraints are used because segment indices include those knots.
+
+# Stance (t=0.25..1.00) is not part of this four-point open trajectory.
+# Its exact linear motion can be defined separately:
+# x(t) = 0.5625 - 0.75*(t - 0.25), y(t) = 0.0
+# Original segment 5 RMS constraint, segment 6 constraints, and periodic
+# swing symmetry were removed because those segments no longer exist.
+
